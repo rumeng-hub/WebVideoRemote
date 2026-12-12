@@ -27,7 +27,7 @@ namespace WebVideoRemote
                     Console.WriteLine("  post <vk>         测试后台投递按键（十六进制，如 27 表示 →）");
                     Console.WriteLine("  focus <vk>        测试抢焦点注入按键");
                     Console.WriteLine("  hooktest          安装键盘钩子 4 秒并自注入按键，验证钩子是否工作");
-                    Console.WriteLine("  bridge [指令]     启动桥接服务并等扩展连上，然后发一条指令（默认 next）");
+                    Console.WriteLine("  bridge [指令] [site] 启动桥接服务等扩展连上后发一条指令（默认 next）；已有遥控器在跑时直接附着转发");
                     return;
 
                 case "status":
@@ -113,6 +113,30 @@ namespace WebVideoRemote
 
                 case "bridge":
                     {
+                        string bridgeCmd = args.Length > 2 ? args[2] : "next";
+
+                        // 已有遥控器在跑（GUI 占着 17777）→ 不再自己起服务抢端口，直接把指令转发给它
+                        string ping = BridgeServer.PingInfo();
+                        if (ping.Length > 0)
+                        {
+                            string sites = BridgeServer.Field(ping, "sites");
+                            string pver = BridgeServer.Field(ping, "ver");
+                            string expect = BridgeServer.Field(ping, "expect");
+                            Console.WriteLine("检测到已在运行的遥控器（附着模式，不重复起服务）");
+                            Console.WriteLine("已连接: " + (sites.Length > 0 ? sites : "无")
+                                + "  脚本版本: " + (pver.Length > 0
+                                    ? "v" + pver + (pver == expect ? "（一致）" : "  ← 过旧！需要 v" + expect)
+                                    : "未上报（说明浏览器里还是旧脚本）"));
+                            string attachSite = args.Length > 3 ? args[3]
+                                : sites.Contains("douyin") ? "douyin"
+                                : sites.Contains("bilibili") ? "bilibili" : "any";
+                            Console.WriteLine("发送指令: " + bridgeCmd + " → " + attachSite);
+                            Console.WriteLine(BridgeServer.SendToRunning(bridgeCmd, attachSite)
+                                ? "已转发给运行中的实例。"
+                                : "转发失败：运行中的实例没有接受请求。");
+                            return;
+                        }
+
                         BridgeServer.Instance.Start();
                         Console.WriteLine("桥接服务已启动: 127.0.0.1:" + BridgeServer.Port);
                         Console.Write("等待浏览器扩展连接（最多 15 秒）");
@@ -124,7 +148,6 @@ namespace WebVideoRemote
                             Console.WriteLine("没人连接：请确认浏览器里已装「网页视频遥控器 桥接」扩展，并打开抖音/B站页面。");
                             return;
                         }
-                        string bridgeCmd = args.Length > 2 ? args[2] : "next";
                         string bridgeSite = args.Length > 3 ? args[3]
                             : BridgeServer.Instance.ConnectedFor("douyin") ? "douyin"
                             : BridgeServer.Instance.ConnectedFor("bilibili") ? "bilibili" : "any";

@@ -1,3 +1,10 @@
+// 版本号从 manifest 读：扩展管理页、选项页显示的都是同一个真实版本
+try {
+  var foot = document.querySelector('.foot');
+  if (foot) foot.textContent = '桥接扩展 v' + chrome.runtime.getManifest().version
+    + ' · 只与 127.0.0.1:17777 上的本机程序通信 · 不联网';
+} catch (e) {}
+
 const radios = Array.prototype.slice.call(document.querySelectorAll('input[name="rate"]'));
 const st = document.getElementById('st');
 

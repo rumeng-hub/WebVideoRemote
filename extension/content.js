@@ -5,7 +5,7 @@
 
   var PORT = 17777;
   var BASE = 'http://127.0.0.1:' + PORT;
-  var BRIDGE_VER = '1.11';  // 每次改脚本都要改这个；exe 会核对，版本不一致会直接提示「脚本过旧」
+  var BRIDGE_VER = '1.12';  // 每次改脚本都要改这个；exe 会核对，版本不一致会直接提示「脚本过旧」
   var IS_DOUYIN = location.hostname.indexOf('douyin.com') >= 0;
   // 调试用：本机测试页可以用 ?wvrsite=douyin 冒充抖音页
   var SITE_OVERRIDE = '';
@@ -31,6 +31,20 @@
       });
     }
   } catch (e) {}
+
+  // ---------- 桌面端在线状态 ----------
+  // exe 没在运行时脚本完全被动：不写倍速、不纠偏。连不上 127.0.0.1 就是 exe 没开，
+  // 此时页面里的倍速（用户菜单选的、抖音自己记的）一概不碰。
+  var appOnline = false;
+  var lastBgOnline = false;   // CSP 页面走后台代轮询时，以后台报告的在线状态为准
+
+  function markOffline() {
+    if (useBackground && lastBgOnline) return;   // 直连被 CSP 挡住但后台还在正常通：不算离线
+    if (!appOnline) return;
+    appOnline = false;
+    // exe 中途退出时如果正在长按，立刻恢复原速，不等 20 秒看门狗
+    if (holdTimer) stopHold(true);
+  }
 
   function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
 
@@ -352,6 +366,7 @@
   // （换视频后 / 长按松手后）。其它时间不写入——用户在菜单里选的倍速
   // 可能恰好还没被 ratechange 处理器看到，无条件纠偏会把它覆盖掉。
   setInterval(function () {
+    if (!appOnline) return;               // exe 没开：完全不干预倍速
     if (arrowDownAt) return;               // 真人正按住 →：让页面临时加速
     if (desiredRate == null || holdTimer) return;
     var now = Date.now();
@@ -364,6 +379,7 @@
     var v = e.target;
     if (!v || v.tagName !== 'VIDEO') return;
     feedSwitchAt = Date.now();              // 抖音会把记忆倍速贴到新视频上，开高危窗口
+    if (!appOnline) return;                 // exe 没开：不往新视频上贴目标倍速
     if (desiredRate == null || holdTimer || arrowDownAt) return;
     setRate(v, desiredRate);
     var press = function () { if (!holdTimer) setRate(v, desiredRate); };
@@ -380,6 +396,12 @@
     if (arrowDownAt) return;                    // 真人按住 →：倍速由我们接管，不跟随页面
     if (holdTimer) return;                      // 遥控长按中：不跟随
     var now = Date.now();
+    if (!appOnline) {
+      // exe 没开：不干预，只跟着页面/用户的实际倍速走，
+      // 免得 exe 上线后拿着过期目标把用户选的倍速压回去
+      desiredRate = v.playbackRate;
+      return;
+    }
     if (now - lastSpeedMenuAt < 1500) {
       // 刚在倍速菜单里点过：这是用户主动选的倍速，跟随（即使恰逢高危窗口）
       desiredRate = v.playbackRate;
@@ -531,7 +553,8 @@
       fetch(BASE + '/state', {
         method: 'POST', body: JSON.stringify(obj), cache: 'no-store',
         headers: { 'Content-Type': 'text/plain' }
-      }).catch(function () {});
+      }).then(function () { appOnline = true; },       // 有响应（不论状态码）= exe 活着
+              function () { markOffline(); });          // 连不上 = exe 没开
     } catch (e) {}
   }
 
@@ -572,12 +595,14 @@
     while (!useBackground) {
       try {
         var r = await fetch(BASE + '/next?site=' + SITE + '&t=' + Date.now(), { cache: 'no-store' });
+        appOnline = true;                   // 有响应（200/204）= exe 在
         failStreak = 0;
         if (r.status === 200) {
           var j = await r.json();
           if (j && j.cmd) doCmd(j.cmd);
         }
       } catch (e) {
+        markOffline();                      // 连不上 = exe 没开：进入被动模式
         failStreak++;
         if (failStreak >= 3) {           // 页面 CSP 可能挡住了本机请求，改由后台脚本代劳
           useBackground = true;
@@ -594,7 +619,12 @@
   function backgroundLoop() {
     if (!(window.chrome && chrome.runtime && chrome.runtime.sendMessage)) return;
     chrome.runtime.sendMessage({ type: 'poll', site: SITE }, function (res) {
-      if (res && res.cmd) doCmd(res.cmd);
+      if (!res) { lastBgOnline = false; setTimeout(backgroundLoop, 1000); return; }  // 后台脚本不在了：慢点重试
+      if (typeof res.on === 'boolean') {
+        lastBgOnline = res.on;
+        if (res.on) appOnline = true; else markOffline();
+      }
+      if (res.cmd) doCmd(res.cmd);
       setTimeout(backgroundLoop, 60);
     });
   }

@@ -1119,7 +1119,7 @@ namespace WebVideoRemote
                 Draw.FillRoundGradient(g, new Rectangle(barX, barY, done, 3), 1, Palette.Accent, Palette.Accent2, 0f);
 
             using (var f = Draw.Px(9f, FontStyle.Regular))
-                TextRenderer.DrawText(g, "正在启动…  v2.0", f, new Rectangle(cx - 100, 318, 200, 18), Palette.TextDim,
+                TextRenderer.DrawText(g, "正在启动…  v2.1", f, new Rectangle(cx - 100, 318, 200, 18), Palette.TextDim,
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPadding);
 
             Draw.Sparkle(g, 300, 90, 3, Color.FromArgb(150, Palette.Gold));
