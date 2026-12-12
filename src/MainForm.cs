@@ -32,7 +32,7 @@ namespace WebVideoRemote
         // 开关
         NeoSwitch _chkEnabled, _chkCaps, _chkArrows, _chkUpDown;
         NeoSwitch _chkBridge, _chkSmtc, _chkFocus, _chkBgPost;
-        NeoSwitch _chkAuto, _chkTray;
+        NeoSwitch _chkAuto, _chkTray, _chkHoldFf;
 
         // 参数
         NeoSelect _cmbStep, _cmbHold, _cmbHoldMs;
@@ -133,7 +133,17 @@ namespace WebVideoRemote
                     string shown = ver.Length > 0 ? "v" + ver : "未知（旧脚本没有版本号）";
                     Log.Write("⚠ 浏览器脚本版本: " + shown + "，程序需要 v" + BridgeServer.ExpectedVer
                         + " → 请在 edge://extensions 点该扩展的「重新加载」，然后刷新抖音/B站页面");
-                    ShowExtHelp(shown);
+                    // 不再弹模态窗口挡界面（用户已确认）：托盘气泡提示 + 状态卡红字
+                    try
+                    {
+                        if (_tray != null)
+                            _tray.ShowBalloonTip(6000, "网页视频遥控器：桥接脚本版本过旧",
+                                "浏览器里的脚本是 " + shown + "，程序需要 v" + BridgeServer.ExpectedVer + "。\n" +
+                                "请在 edge://extensions 找到「网页视频遥控器 桥接」点「重新加载」，\n" +
+                                "然后刷新抖音/B站页面。",
+                                ToolTipIcon.Warning);
+                    }
+                    catch { }
                 }
                 else if (!verOld) _verWarned = false;
             }
@@ -204,7 +214,7 @@ namespace WebVideoRemote
         {
             Text = "网页视频遥控器";
             Icon = Assets.AppIcon;
-            ClientSize = new Size(600, 700);
+            ClientSize = new Size(600, 720);
             ShowMinimize = true;
             ShowClose = true;
             BackColor = Palette.BgTop;
@@ -223,8 +233,8 @@ namespace WebVideoRemote
             BuildChannelPage();
             BuildSettingPage();
 
-            var footer = MakeLabel("v2.0  ·  桥接 127.0.0.1:17777  ·  日志 WebVideoRemote.log",
-                22, 674, 556, 18, 10f, Palette.TextDim);
+            var footer = MakeLabel("v2.1  ·  桥接 127.0.0.1:17777  ·  日志 WebVideoRemote.log",
+                22, 694, 556, 18, 10f, Palette.TextDim);
             Controls.Add(footer);
 
             ShowPage(0);
@@ -364,7 +374,7 @@ namespace WebVideoRemote
             const int Y = 234;
             Color surf = Palette.Card;
 
-            var param = new NeoCard { Location = new Point(18, Y + 12), Size = new Size(564, 110), Title = "跳转与长按" };
+            var param = new NeoCard { Location = new Point(18, Y + 12), Size = new Size(564, 150), Title = "跳转与长按" };
             AddPage(param, 2);
 
             var l1 = Solid(MakeLabel("B站步长", 14, 34, 150, 16, 10.5f, Palette.TextDim), surf);
@@ -401,7 +411,10 @@ namespace WebVideoRemote
 
             param.Controls.AddRange(new Control[] { l1, _cmbStep, l2, _cmbHold, l3, _cmbHoldMs });
 
-            var boot = new NeoCard { Location = new Point(18, Y + 132), Size = new Size(564, 110), Title = "启动与托盘" };
+            // 决策4：holdff 配置项之前只能命令行传，暴露到偏好设置
+            _chkHoldFf = MakeSwitch(param, "抖音长按 → 持续快进（松开恢复原速）", 92, _s.HoldFastForward, v => _s.HoldFastForward = v);
+
+            var boot = new NeoCard { Location = new Point(18, Y + 172), Size = new Size(564, 110), Title = "启动与托盘" };
             AddPage(boot, 2);
             _chkAuto = Solid(new NeoSwitch
             {
@@ -412,7 +425,7 @@ namespace WebVideoRemote
             _chkTray = MakeSwitch(boot, "关闭窗口时缩到托盘（热键继续工作）", 68, _s.MinimizeToTray, v => _s.MinimizeToTray = v);
             boot.Controls.Add(_chkAuto);
 
-            var theme = new NeoCard { Location = new Point(18, Y + 252), Size = new Size(564, 96), Title = "角色主题" };
+            var theme = new NeoCard { Location = new Point(18, Y + 292), Size = new Size(564, 96), Title = "角色主题" };
             AddPage(theme, 2);
             _btnThemeF = Solid(new NeoButton { Location = new Point(14, 44), Size = new Size(168, 38), Text = "芙宁娜 · 水色" }, surf);
             _btnThemeL = Solid(new NeoButton { Location = new Point(194, 44), Size = new Size(168, 38), Text = "流萤 · 萤火" }, surf);
@@ -420,7 +433,7 @@ namespace WebVideoRemote
             _btnThemeL.Click += (a, b) => SetTheme(1);
             theme.Controls.AddRange(new Control[] { _btnThemeF, _btnThemeL });
 
-            var actionCard = new NeoCard { Location = new Point(18, Y + 352), Size = new Size(564, 64), DrawBorder = false };
+            var actionCard = new NeoCard { Location = new Point(18, Y + 392), Size = new Size(564, 64), DrawBorder = false };
             AddPage(actionCard, 2);
             var btnLog = Solid(new NeoButton { Location = new Point(12, 12), Size = new Size(168, 40), Text = "查看运行日志" }, surf);
             btnLog.Click += (a, b) => new LogForm().ShowDialog(this);

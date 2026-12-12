@@ -89,9 +89,7 @@ namespace WebVideoRemote
                 string app = "";
                 try { app = (s.SourceAppUserModelId ?? "").ToLowerInvariant(); } catch { continue; }
 
-                bool isBrowser = false;
-                foreach (var m in BrowserMarks) if (app.Contains(m)) { isBrowser = true; break; }
-                if (!isBrowser) continue;
+                if (!IsBrowserApp(app)) continue;
 
                 int score = 10;
                 var st = TryStatus(s);
@@ -107,10 +105,29 @@ namespace WebVideoRemote
                 if (score > bestScore) { bestScore = score; best = s; }
             }
 
-            if (best == null) { try { best = mgr.GetCurrentSession(); } catch { } }
+            if (best == null)
+            {
+                // 兜底会话也只认浏览器：GetCurrentSession 拿的是「最近活跃的任意媒体应用」，
+                // 不筛会把 Spotify / QQ音乐 当成「控制中」，热键一按就暂停了别家（用户已确认要限定浏览器）。
+                try
+                {
+                    var cur = mgr.GetCurrentSession();
+                    if (cur != null && IsBrowserApp(cur.SourceAppUserModelId)) best = cur;
+                }
+                catch { }
+            }
             if (best == null) return null;
 
             return Describe(best);
+        }
+
+        // SourceAppUserModelId 是否是浏览器（大小写不敏感，入参不要求先转小写）
+        static bool IsBrowserApp(string app)
+        {
+            if (string.IsNullOrEmpty(app)) return false;
+            string a = app.ToLowerInvariant();
+            foreach (var m in BrowserMarks) if (a.Contains(m)) return true;
+            return false;
         }
 
         public MediaInfo Describe(GlobalSystemMediaTransportControlsSession s)
@@ -588,6 +605,10 @@ namespace WebVideoRemote
         // 由界面定时器周期调用，刷新「当前是 B站 还是 抖音」
         public void RefreshMode()
         {
+            // 长按快进进行中：锁定抖音模式。长按/松开都只对抖音生效，
+            // 自动识别此刻一旦抖动（SMTC 标题瞬时取不到、多个浏览器窗口竞争打分），
+            // MainForm 的定时器会立刻 AbortHold —— 表现为「还没松手 2x 就被取消」。
+            if (_holding) { CachedMode = 1; return; }
             if (!_s.IsAuto) { CachedMode = _s.Mode; return; }
             try { CachedMode = Mode(); } catch { }
         }

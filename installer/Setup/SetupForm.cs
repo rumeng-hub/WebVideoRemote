@@ -258,7 +258,7 @@ namespace WebVideoRemote
             get
             {
                 var v = Assembly.GetExecutingAssembly().GetName().Version;
-                if (v == null) return "2.0.0";
+                if (v == null) return "2.1.0";
                 return v.Major + "." + v.Minor + "." + v.Build;
             }
         }

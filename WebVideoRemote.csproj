@@ -18,7 +18,7 @@
     <Product>网页视频遥控器</Product>
     <AssemblyTitle>网页视频遥控器</AssemblyTitle>
     <Company>WebVideoRemote</Company>
-    <Version>2.0.0</Version>
+    <Version>2.1.0</Version>
     <!-- 源码是 UTF-8，显式告诉编译器，避免中文变成乱码 -->
     <CodePage>65001</CodePage>
     <ApplicationManifest>src\app.manifest</ApplicationManifest>

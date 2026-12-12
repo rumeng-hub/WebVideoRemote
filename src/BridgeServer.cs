@@ -34,7 +34,7 @@ namespace WebVideoRemote
         public const string AnySite = "any";
 
         // exe 期望的桥接脚本版本（和 extension/content.js 里的 BRIDGE_VER 对应）
-        public const string ExpectedVer = "1.11";
+        public const string ExpectedVer = "1.12";
 
         public string LastState = "";
         public string LastSite = "";
@@ -208,11 +208,53 @@ namespace WebVideoRemote
                     string method = sp1 > 0 ? req.Substring(0, sp1) : "GET";
                     string path = (sp1 > 0 && sp2 > sp1) ? req.Substring(sp1 + 1, sp2 - sp1 - 1) : "/";
 
-                    if (method == "OPTIONS") { Write(ns, 204, ""); return; }  // 预检（含私有网络访问预检）
+                    // Origin 白名单：允许的只有「浏览器扩展自身」和我们支持的两个网站页面
+                    // （内容脚本在部分浏览器版本里以页面 Origin 发请求）。
+                    // 其它网页一律 403 —— 之前 Allow-Origin:* 时任何网站都能读状态、抢指令。
+                    string origin = HeaderValue(req, "Origin");
+                    if (!OriginAllowed(origin))
+                    {
+                        Log.Write("已拒绝桥接请求，来源: " + (origin.Length == 0 ? "(空)" : origin) + "  " + path);
+                        Write(ns, 403, "{\"err\":\"origin\"}", null);
+                        return;
+                    }
+
+                    if (method == "OPTIONS") { Write(ns, 204, "", origin); return; }  // 预检（含私有网络访问预检）
 
                     if (path.StartsWith("/ping"))
                     {
-                        Write(ns, 200, "{\"ok\":true,\"v\":1,\"app\":\"WebVideoRemote\"}");
+                        // 顺带把连接情况报给调用方（CLI 附着模式要拿它挑目标网站）
+                        string dy = "", bl = "";
+                        try { dy = ConnectedFor("douyin") ? "douyin" : ""; } catch { }
+                        try { bl = ConnectedFor("bilibili") ? "bilibili" : ""; } catch { }
+                        Write(ns, 200, "{\"ok\":true,\"app\":\"WebVideoRemote\",\"sites\":\""
+                            + (dy.Length > 0 && bl.Length > 0 ? dy + "/" + bl : dy + bl)
+                            + "\",\"ver\":\"" + LastVersion + "\",\"expect\":\"" + ExpectedVer + "\"}", origin);
+                        return;
+                    }
+
+                    if (path.StartsWith("/send"))
+                    {
+                        // CLI 附着用（GUI 已在运行时转发指令）。必须 POST + 自定义头 + 无 Origin：
+                        // 浏览器页面发得出自定义头（fetch），但那样就带 Origin 会被拦；
+                        // img/script 这类简单请求带不了自定义头 —— 两条路都堵死。
+                        bool cliHeader = req.IndexOf("\r\nX-WVR-CLI:", StringComparison.OrdinalIgnoreCase) >= 0;
+                        if (method != "POST" || !cliHeader || !string.IsNullOrEmpty(origin))
+                        {
+                            Write(ns, 403, "{\"err\":\"forbidden\"}", origin);
+                            return;
+                        }
+                        string sendCmd = QueryValue(path, "cmd");
+                        string sendSite = QueryValue(path, "site");
+                        if (sendCmd.Length == 0 || sendCmd.Length > 64)
+                        {
+                            Write(ns, 400, "{\"err\":\"badcmd\"}", origin);
+                            return;
+                        }
+                        if (sendSite != "douyin" && sendSite != "bilibili") sendSite = AnySite;
+                        Send(sendCmd, sendSite);
+                        Log.Write("CLI 附着指令: " + sendCmd + " → " + sendSite);
+                        Write(ns, 200, "{\"ok\":true}", origin);
                         return;
                     }
 
@@ -237,8 +279,8 @@ namespace WebVideoRemote
                         string cmd;
                         try { cmd = Take(site, 25000); }
                         finally { MarkPoll(site, false); }
-                        if (cmd == null) Write(ns, 204, "");
-                        else Write(ns, 200, "{\"cmd\":\"" + cmd + "\"}");
+                        if (cmd == null) Write(ns, 204, "", origin);
+                        else Write(ns, 200, "{\"cmd\":\"" + cmd + "\"}", origin);
                         return;
                     }
 
@@ -267,19 +309,94 @@ namespace WebVideoRemote
                                 NoteSite(site);
                             }
                         }
-                        Write(ns, 200, "{\"ok\":true}");
+                        Write(ns, 200, "{\"ok\":true}", origin);
                         return;
                     }
 
-                    Write(ns, 404, "{\"err\":\"notfound\"}");
+                    Write(ns, 404, "{\"err\":\"notfound\"}", origin);
                 }
             }
             catch { }
             finally { try { client.Close(); } catch { } }
         }
 
-        // 从简单的 JSON 里取 "key":"value"（不引第三方库，够用就行）
-        static string Field(string json, string key)
+        // 从请求头里取一个字段值（没有返回空串）
+        static string HeaderValue(string req, string name)
+        {
+            string pat = "\r\n" + name + ":";
+            int i = req.IndexOf(pat, StringComparison.OrdinalIgnoreCase);
+            if (i < 0) return "";
+            i += pat.Length;
+            int end = req.IndexOf('\r', i);
+            return (end < 0 ? req.Substring(i) : req.Substring(i, end - i)).Trim();
+        }
+
+        // Origin 是否在白名单内（空 = 非浏览器来源，本机进程，放行）
+        static bool OriginAllowed(string origin)
+        {
+            if (string.IsNullOrEmpty(origin)) return true;
+            string o = origin.Trim().ToLowerInvariant();
+            if (o.StartsWith("chrome-extension://", StringComparison.Ordinal)) return true;
+            if (o.StartsWith("moz-extension://", StringComparison.Ordinal)) return true;
+            string host = o.StartsWith("https://", StringComparison.Ordinal) ? o.Substring(8)
+                : o.StartsWith("http://", StringComparison.Ordinal) ? o.Substring(7) : o;
+            int cut = host.IndexOfAny(new[] { '/', ':' });
+            if (cut >= 0) host = host.Substring(0, cut);
+            return host == "douyin.com" || host.EndsWith(".douyin.com")
+                || host == "bilibili.com" || host.EndsWith(".bilibili.com");
+        }
+
+        // 从查询串里取一个参数值（URL 解码）
+        static string QueryValue(string path, string key)
+        {
+            int qi = path.IndexOf(key + "=", StringComparison.OrdinalIgnoreCase);
+            if (qi < 0) return "";
+            string s = path.Substring(qi + key.Length + 1);
+            int amp = s.IndexOf('&');
+            if (amp >= 0) s = s.Substring(0, amp);
+            try { return System.Uri.UnescapeDataString(s); }
+            catch { return s; }
+        }
+
+        // 探测是否已有一个遥控器在跑（GUI 或别的 CLI 占着 17777），在的话返回它的 /ping 信息
+        public static string PingInfo()
+        {
+            try
+            {
+                var req = (System.Net.HttpWebRequest)System.Net.WebRequest.Create(
+                    "http://127.0.0.1:" + Port + "/ping?t=" + Environment.TickCount);
+                req.Method = "GET";
+                req.Timeout = 1200;
+                req.ReadWriteTimeout = 1200;
+                using (var resp = (System.Net.HttpWebResponse)req.GetResponse())
+                using (var body = new System.IO.StreamReader(resp.GetResponseStream()))
+                    return body.ReadToEnd();
+            }
+            catch { return ""; }
+        }
+
+        // 把指令转发给已经在跑的实例（CLI 附着模式用，不自己起服务）
+        public static bool SendToRunning(string cmd, string site)
+        {
+            try
+            {
+                var req = (System.Net.HttpWebRequest)System.Net.WebRequest.Create(
+                    "http://127.0.0.1:" + Port + "/send?cmd=" + System.Uri.EscapeDataString(cmd)
+                    + "&site=" + System.Uri.EscapeDataString(string.IsNullOrEmpty(site) ? AnySite : site)
+                    + "&t=" + Environment.TickCount);
+                req.Method = "POST";
+                req.Headers.Add("X-WVR-CLI", "1");
+                req.ContentLength = 0;
+                req.Timeout = 2500;
+                req.ReadWriteTimeout = 2500;
+                using (var resp = (System.Net.HttpWebResponse)req.GetResponse())
+                    return resp != null && resp.StatusCode == System.Net.HttpStatusCode.OK;
+            }
+            catch { return false; }
+        }
+
+        // 从简单的 JSON 里取 "key":"value"（不引第三方库，够用就行；CLI 解析 /ping 用）
+        public static string Field(string json, string key)
         {
             try
             {
@@ -297,11 +414,14 @@ namespace WebVideoRemote
             catch { return ""; }
         }
 
-        static void Write(NetworkStream ns, int code, string body)        {
+        static void Write(NetworkStream ns, int code, string body, string origin)
+        {
             byte[] bytes = Encoding.UTF8.GetBytes(body ?? "");
             var sb = new StringBuilder();
             sb.Append("HTTP/1.1 ").Append(code).Append(code == 200 ? " OK" : code == 204 ? " No Content" : " Not Found").Append("\r\n");
-            sb.Append("Access-Control-Allow-Origin: *\r\n");
+            // 只回显白名单内的 Origin：不再是 *，其它网页的跨域请求直接被浏览器挡掉
+            if (!string.IsNullOrEmpty(origin))
+                sb.Append("Access-Control-Allow-Origin: ").Append(origin).Append("\r\n");
             sb.Append("Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n");
             sb.Append("Access-Control-Allow-Headers: Content-Type\r\n");
             sb.Append("Access-Control-Allow-Private-Network: true\r\n");

@@ -60,7 +60,7 @@ if (Test-Path $setupOut) { Remove-Item -Recurse -Force $setupOut }
 if ($LASTEXITCODE -ne 0) { throw '安装向导编译失败' }
 
 New-Item -ItemType Directory -Force $dist | Out-Null
-$setupName = '网页视频遥控器-V2.0-安装程序.exe'
+$setupName = '网页视频遥控器-V2.1-安装程序.exe'
 Copy-Item (Join-Path $setupOut 'WebVideoRemoteSetup.exe') (Join-Path $dist $setupName) -Force
 
 # 旧版散装文件已经不再需要
